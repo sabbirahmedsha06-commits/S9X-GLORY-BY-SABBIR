@@ -32,6 +32,12 @@ except Exception:
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 ACCOUNTS_FILE = os.path.join(CURRENT_DIR, "accounts.json")
 
+# ==================== NEW: NAME/PASSWORD FORMAT ====================
+# Superscript digits for name: ⁰¹²³⁴⁵⁶⁷⁸⁹
+SUPERSCRIPT_MAP = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+NAME_BASE = "Sᴀʙʙɪʀ"          # Small-caps base name
+PASSWORD_BASE = "SABBIR_"       # Password prefix
+
 
 class Config:
     ACCOUNTS_FILE = ACCOUNTS_FILE
@@ -259,15 +265,25 @@ def _save_device_entry(uid_key: str, device_id: str, client_ip: str, dev_tuple: 
             pass
 
 
+# ==================== MODIFIED: NAME GENERATION ====================
 def generate_random_name(prefix: str = "JXE") -> str:
-    clean_pfx = (prefix or "JXE").strip().rstrip("_")
-    chars = string.ascii_uppercase + string.digits
-    suffix = "".join(random.choices(chars, k=5))
-    return f"{clean_pfx}_{suffix}"
+    """
+    Generate name like: Sᴀʙʙɪʀ¹²⁸²
+    Each call produces a different random 4-digit superscript number.
+    """
+    number = random.randint(1000, 9999)
+    return f"{NAME_BASE}{str(number).translate(SUPERSCRIPT_MAP)}"
 
 
+# ==================== MODIFIED: PASSWORD GENERATION ====================
 def generate_password() -> str:
-    return hashlib.sha256((str(uuid.uuid4()) + str(time.time())).encode()).hexdigest().upper()
+    """
+    Generate password like: SABBIR_XXXXXXXX
+    Random 8-character alphanumeric suffix (unique per account).
+    """
+    chars = string.ascii_uppercase + string.digits
+    suffix = "".join(random.choices(chars, k=8))
+    return f"{PASSWORD_BASE}{suffix}"
 
 
 def fetch_version_config(region: str = "BD", session: Optional[requests.Session] = None) -> Tuple[str, str, str, str, str]:
@@ -550,8 +566,16 @@ class GarenaClient:
         url = f"{base}/MajorRegister"
         host_hdr = base.replace("https://", "").replace("http://", "").split("/")[0] or "loginbp.ppmainecoonghj.com"
         field14 = bytes(ord(c) ^ KEYSTREAM[i % 32] for i, c in enumerate(open_id))
-        tag = (prefix or "JXE").strip().rstrip("_")
-        candidates = [name, f"{tag}{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}", f"FF_{''.join(random.choices(string.ascii_uppercase + string.digits, k=5))}"]
+
+        # ==================== MODIFIED: FALLBACK CANDIDATES ====================
+        # Try the primary name, then 3 more Sᴀʙʙɪʀ-style names with different numbers
+        candidates = [name]
+        for _ in range(3):
+            n = random.randint(1000, 9999)
+            candidates.append(f"{NAME_BASE}{str(n).translate(SUPERSCRIPT_MAP)}")
+        # Last-resort ASCII fallback (in case Unicode is rejected)
+        candidates.append(f"SABBIR{random.randint(1000, 9999)}")
+
         for cand in candidates:
             fields = {
                 1: cand,
@@ -753,7 +777,8 @@ class AccountGenerator:
     ) -> Optional[Dict[str, Any]]:
         """
         Creates one Free Fire Guest account.
-        Defaults to Active mode (active_mode=True) for full OB56 in-game initialization.
+        Name  : Sᴀʙʙɪʀ + random 4-digit superscript number (e.g. Sᴀʙʙɪʀ¹²⁸²)
+        Password: SABBIR_ + random 8-char alphanumeric
         """
         api = GarenaClient(session)
 
@@ -806,7 +831,7 @@ class AccountGenerator:
                 }
 
                 # 3. Payloads & MajorRegister
-                nick = generate_random_name(prefix)
+                nick = generate_random_name(prefix)   # → Sᴀʙʙɪʀ + random superscript number
                 mreg_nick = api.major_register(release_v, access_token, open_id, nick, Config.GAME_VERSION, login_url, lang, prefix=prefix)
                 if not mreg_nick:
                     if callback and api.last_error:
@@ -1012,7 +1037,10 @@ class AccountGenerator:
         callback=None,
     ) -> List[Dict[str, Any]]:
         """
-        Generate multiple accounts concurrently (Default: 4 accounts, JXE prefix, Active mode).
+        Generate multiple accounts concurrently.
+        Each account gets:
+          - Name    : Sᴀʙʙɪʀ + unique random 4-digit superscript number
+          - Password: SABBIR_ + unique random 8-char suffix
         """
         results: List[Dict[str, Any]] = []
         cb_lock = threading.Lock()
@@ -1023,10 +1051,10 @@ class AccountGenerator:
                     callback(msg)
 
         mode_label = "Active" if active_mode else "Non-Active"
-        _emit(f"Initializing JXE {mode_label} Guest Generation ({count} accounts, Region: {region})...")
+        _emit(f"Initializing {mode_label} Guest Generation ({count} accounts, Region: {region})...")
 
         def _worker(idx: int) -> Optional[Dict[str, Any]]:
-            _emit(f"[Account {idx}/{count}] Generating guest credentials ({prefix}_)...")
+            _emit(f"[Account {idx}/{count}] Generating guest credentials...")
             acc = cls.create_one(region=region, prefix=prefix, active_mode=active_mode, callback=_emit)
             if acc:
                 _emit(f"[OK] [Account {idx}/{count}] Created: {acc.get('name')} | UID: {acc.get('uid')} | Status: {acc.get('status')}")
@@ -1049,17 +1077,21 @@ class AccountGenerator:
                 except Exception:
                     pass
 
-        _emit(f"Generated {len(results)}/{count} JXE accounts successfully.")
+        _emit(f"Generated {len(results)}/{count} accounts successfully.")
         return results
 
 
 if __name__ == "__main__":
     print("=" * 60)
-    print("  JXE BR RANK GLORY — GUEST ACCOUNT GENERATOR")
+    print("  GUEST ACCOUNT GENERATOR")
+    print("  Name    : Sᴀʙʙɪʀ¹²⁸² (random digits per account)")
+    print("  Password: SABBIR_XXXX (random suffix per account)")
     print("=" * 60)
+
     def _print_cb(msg):
         print(f"[*] {msg}")
-    res = AccountGenerator.generate_batch(count=4, region="BD", prefix="JXE", callback=_print_cb)
+
+    res = AccountGenerator.generate_batch(count=4, region="BD", callback=_print_cb)
     print(f"\nCompleted! Generated {len(res)} accounts.")
     for r in res:
         print(f"UID: {r['uid']} | Password: {r['password']} | Name: {r['name']}")
